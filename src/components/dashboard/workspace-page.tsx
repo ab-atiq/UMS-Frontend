@@ -21,6 +21,7 @@ import {
   useUniversityDelete,
   useUniversityList,
 } from "@/hooks";
+import useDebounce from "@/hooks/debounce.hook";
 import { getRoleDashboardPath } from "@/lib/role-routes";
 import type { UserRole } from "@/types";
 
@@ -337,6 +338,10 @@ function formatAdminInvoiceCell(item: Resource, column: string) {
   const programSemester = isRecord(semesterEnrollment.programSemester)
     ? semesterEnrollment.programSemester
     : {};
+  const payments = Array.isArray(item.payments)
+    ? item.payments.filter(isRecord)
+    : [];
+  const latestPaymentStatus = payments[0]?.status;
   const values: Record<string, unknown> = {
     invoiceNumber: item.invoiceNumber,
     studentName: [user.firstName, user.lastName].filter(Boolean).join(" "),
@@ -346,6 +351,10 @@ function formatAdminInvoiceCell(item: Resource, column: string) {
     semesterName: programSemester.name,
     amount: item.amount,
     status: item.status,
+    paymentStatus:
+      typeof latestPaymentStatus === "string"
+        ? latestPaymentStatus
+        : "No payment",
     dueDate: item.dueDate,
   };
   return formatCell(values[column]);
@@ -364,6 +373,7 @@ const columnLabels: Record<string, string> = {
   type: "Fee Type",
   amount: "Amount",
   dueDate: "Due Date",
+  paymentStatus: "Payment Status",
 };
 
 function toInputValue(value: unknown, kind?: FieldSpec["kind"]) {
@@ -398,6 +408,8 @@ export default function WorkspacePage({ resource }: { resource: string }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [invoiceTypeFilter, setInvoiceTypeFilter] = useState("");
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("");
   const [selectedDetailId, setSelectedDetailId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
@@ -414,6 +426,8 @@ export default function WorkspacePage({ resource }: { resource: string }) {
   const [isSaving, setIsSaving] = useState(false);
   const isAcademicAdminResource =
     isAdmin && ["departments", "programs", "courses"].includes(resource);
+  const isInvoiceAdminResource = isAdmin && resource === "invoices";
+  const debouncedSearch = useDebounce(search.trim(), 300);
   const departmentOptionsQuery = useUniversityList(
     "departments",
     { limit: 100 },
@@ -429,8 +443,20 @@ export default function WorkspacePage({ resource }: { resource: string }) {
           ...(isAcademicAdminResource && search.trim()
             ? { search: search.trim() }
             : {}),
+          ...(isInvoiceAdminResource && debouncedSearch
+            ? { search: debouncedSearch }
+            : {}),
           ...(isAcademicAdminResource && statusFilter
             ? { status: statusFilter }
+            : {}),
+          ...(isInvoiceAdminResource && statusFilter
+            ? { status: statusFilter }
+            : {}),
+          ...(isInvoiceAdminResource && invoiceTypeFilter
+            ? { type: invoiceTypeFilter }
+            : {}),
+          ...(isInvoiceAdminResource && paymentStatusFilter
+            ? { paymentStatus: paymentStatusFilter }
             : {}),
           ...(isAcademicAdminResource &&
           ["programs", "courses"].includes(resource) &&
@@ -469,7 +495,7 @@ export default function WorkspacePage({ resource }: { resource: string }) {
     [attendanceQuery.data, query.data, resource, userResponse],
   );
   const displayedRows = useMemo(() => {
-    if (isAcademicAdminResource) return rows;
+    if (isAcademicAdminResource || isInvoiceAdminResource) return rows;
     const normalizedSearch = search.trim().toLowerCase();
     if (!normalizedSearch) return rows;
     return rows.filter((item) =>
@@ -481,7 +507,7 @@ export default function WorkspacePage({ resource }: { resource: string }) {
             .includes(normalizedSearch),
       ),
     );
-  }, [isAcademicAdminResource, rows, search]);
+  }, [isAcademicAdminResource, isInvoiceAdminResource, rows, search]);
   const columns = useMemo(() => {
     if (isAdmin && resource === "enrollments") {
       return [
@@ -506,6 +532,7 @@ export default function WorkspacePage({ resource }: { resource: string }) {
         "semesterName",
         "amount",
         "status",
+        "paymentStatus",
         "dueDate",
       ];
     }
@@ -550,11 +577,20 @@ export default function WorkspacePage({ resource }: { resource: string }) {
   const canDelete =
     isAdmin && ["departments", "programs", "courses"].includes(resource);
   const statusOptions =
-    resource === "departments" || resource === "programs"
+    isInvoiceAdminResource
+      ? ["PENDING", "PAID", "OVERDUE", "CANCELLED"]
+      : resource === "departments" || resource === "programs"
       ? ["ACTIVE", "INACTIVE"]
       : resource === "courses"
         ? ["DRAFT", "PUBLISHED", "ARCHIVED"]
         : [];
+  const paymentStatusOptions = [
+    "INITIATED",
+    "PENDING",
+    "SUCCESS",
+    "FAILED",
+    "CANCELLED",
+  ];
   const hasRowActions =
     resource === "enrollments" ||
     resource === "invoices" ||
@@ -873,22 +909,27 @@ export default function WorkspacePage({ resource }: { resource: string }) {
                 value={search}
                 onChange={(event) => {
                   setSearch(event.target.value);
-                  if (isAcademicAdminResource) setPage(1);
+                  if (isAcademicAdminResource || isInvoiceAdminResource)
+                    setPage(1);
                 }}
                 placeholder={
-                  isAcademicAdminResource
-                    ? "Search all records"
-                    : "Search this page"
+                  isInvoiceAdminResource
+                    ? "Search invoice, student, email…"
+                    : isAcademicAdminResource
+                      ? "Search all records"
+                      : "Search this page"
                 }
                 className="h-9 w-full rounded-lg border bg-background pl-9 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </label>
           </div>
-          {isAcademicAdminResource && (
+          {(isAcademicAdminResource || isInvoiceAdminResource) && (
             <div className="grid gap-3 border-b p-4 sm:grid-cols-2">
               {statusOptions.length > 0 && (
                 <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-                  Filter by status
+                  {isInvoiceAdminResource
+                    ? "Filter by invoice status"
+                    : "Filter by status"}
                   <select
                     value={statusFilter}
                     onChange={(event) => {
@@ -905,6 +946,43 @@ export default function WorkspacePage({ resource }: { resource: string }) {
                     ))}
                   </select>
                 </label>
+              )}
+              {isInvoiceAdminResource && (
+                <>
+                  <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+                    Filter by fee type
+                    <select
+                      value={invoiceTypeFilter}
+                      onChange={(event) => {
+                        setInvoiceTypeFilter(event.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9 rounded-lg border bg-background px-3 text-sm text-foreground"
+                    >
+                      <option value="">All fee types</option>
+                      <option value="ADMISSION">Admission</option>
+                      <option value="SEMESTER">Semester</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+                    Filter by payment status
+                    <select
+                      value={paymentStatusFilter}
+                      onChange={(event) => {
+                        setPaymentStatusFilter(event.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9 rounded-lg border bg-background px-3 text-sm text-foreground"
+                    >
+                      <option value="">All payment statuses</option>
+                      {paymentStatusOptions.map((status) => (
+                        <option key={status} value={status}>
+                          {status.replaceAll("_", " ")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
               )}
               {["programs", "courses"].includes(resource) && (
                 <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
@@ -935,6 +1013,8 @@ export default function WorkspacePage({ resource }: { resource: string }) {
                 onClick={() => {
                   setSearch("");
                   setStatusFilter("");
+                  setInvoiceTypeFilter("");
+                  setPaymentStatusFilter("");
                   setDepartmentFilter("");
                   setPage(1);
                 }}
